@@ -33,9 +33,11 @@ If your administrator has already prepared a profile, use its name wherever `OCI
     If you are connected as `ADMIN`, continue at Step 2. For another workshop user, ask your database administrator to grant any missing package privileges to that schema. The administrator runs these statements:
 
     ```sql
+    <copy>
     GRANT EXECUTE ON DBMS_CLOUD TO <WORKSHOP_USER>;
     GRANT EXECUTE ON DBMS_CLOUD_AI TO <WORKSHOP_USER>;
     GRANT EXECUTE ON DBMS_CLOUD_AI_AGENT TO <WORKSHOP_USER>;
+    </copy>
     ```
 
 2. Create an OCI API signing-key credential if `OCI_GENAI_CREDS` does not already exist.
@@ -43,6 +45,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
     Replace the placeholders with your OCI user OCID, tenancy OCID, API signing private key, and key fingerprint. Use a private key without a passphrase. Provide the key body on one line, without the PEM `BEGIN` and `END` lines. Retain any trailing `=` padding in the key body. Keep the real values out of shared workshop files.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_CLOUD.CREATE_CREDENTIAL(
         credential_name => 'OCI_GENAI_CREDS',
@@ -53,6 +56,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
       );
     END;
     /
+    </copy>
     ```
 
 3. Check which OCI Generative AI chat models are available for your region and compartment.
@@ -81,6 +85,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
     The `object_list` identifies `MOVIES_DV` as database context for SQL generation. Database privileges control access to the data. The view exposes movie JSON under `movie` and the E5-base vector under `embedding`.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_CLOUD_AI.CREATE_PROFILE(
         profile_name => 'OCI_AI_PROFILE',
@@ -103,6 +108,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
       );
     END;
     /
+    </copy>
     ```
 
     For OCI Generative AI on Autonomous Database, a network ACL grant is not required. See [Oracle's Select AI profile guidance](https://docs.oracle.com/en/database/oracle/oracle-database/26/selai/manage-ai-profiles.html). This standard on-demand model-name configuration omits `oci_apiformat`. Use that attribute only if your selected OCI chat model or endpoint requires it.
@@ -110,9 +116,11 @@ If your administrator has already prepared a profile, use its name wherever `OCI
 5. Set the profile for the current session and test that Select AI can call its configured generative model.
 
     ```sql
+    <copy>
     EXEC DBMS_CLOUD_AI.SET_PROFILE('OCI_AI_PROFILE');
 
     SELECT AI "Tell me about movies with superheroes saving others";
+    </copy>
     ```
 
     Continue when you receive a response. This confirms that the profile works before you build the custom movie-search tool. In Task 4, you will send a question through the agent and inspect its tool calls. If the check fails, ask your administrator to verify the endpoint, credential, model availability, compartment, and required privileges.
@@ -124,6 +132,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
     The function searches the view's `embedding` field, which maps to `MOVIES.EMBEDDING_E5_BASE`. It returns up to five `movie` objects as newline-delimited JSON. These documents supply the agent's context. The response contains movie data without the vector values.
 
     ```sql
+    <copy>
     CREATE OR REPLACE FUNCTION search_movies (
       p_query IN CLOB
     ) RETURN CLOB
@@ -158,6 +167,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
       RETURN l_context;
     END;
     /
+    </copy>
     ```
 
 2. Register the function as a Select AI Agent tool.
@@ -165,6 +175,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
     Registering `SEARCH_MOVIES` makes it available to the agent as `MOVIE_SEARCH_TOOL`. The instruction describes when to use it and tells the agent to pass the complete movie request to `p_query`.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_CLOUD_AI_AGENT.CREATE_TOOL(
         tool_name   => 'MOVIE_SEARCH_TOOL',
@@ -176,6 +187,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
       );
     END;
     /
+    </copy>
     ```
 
 3. Inspect the registered tool before the agent uses it.
@@ -183,10 +195,12 @@ If your administrator has already prepared a profile, use its name wherever `OCI
     Check that the tool definition includes `P_QUERY` in its input schema. The agent passes the movie question through this argument.
 
     ```sql
+    <copy>
     SELECT DBMS_CLOUD_AI_AGENT.DESCRIBE_TOOL(
              tool_name => 'MOVIE_SEARCH_TOOL'
            ) AS tool_definition
     FROM dual;
+    </copy>
     ```
 
 ## Task 3: Create the movie agent and team
@@ -196,6 +210,7 @@ The agent defines the assistant's role. The task tells it how to answer, and the
 1. Create an agent that uses the Select AI profile and bases its answers on retrieved movie documents.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_CLOUD_AI_AGENT.CREATE_AGENT(
         agent_name  => 'MOVIE_ANALYST',
@@ -207,11 +222,13 @@ The agent defines the assistant's role. The task tells it how to answer, and the
       );
     END;
     /
+    </copy>
     ```
 
 2. Create a task that calls the retrieval tool before writing the answer.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_CLOUD_AI_AGENT.CREATE_TASK(
         task_name  => 'ANSWER_MOVIE_TASK',
@@ -223,11 +240,13 @@ The agent defines the assistant's role. The task tells it how to answer, and the
       );
     END;
     /
+    </copy>
     ```
 
 3. Create a sequential team that assigns the task to the movie agent.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_CLOUD_AI_AGENT.CREATE_TEAM(
         team_name  => 'MOVIE_AGENT_TEAM',
@@ -240,13 +259,16 @@ The agent defines the assistant's role. The task tells it how to answer, and the
       );
     END;
     /
+    </copy>
     ```
 
 4. Confirm that the team appears in the team list.
 
     ```sql
+    <copy>
     SELECT DBMS_CLOUD_AI_AGENT.LIST_TEAMS() AS teams
     FROM dual;
+    </copy>
     ```
 
 ## Task 4: Ask the movie agent
@@ -256,9 +278,11 @@ The agent defines the assistant's role. The task tells it how to answer, and the
     The `AGENT` action sends the question to the team you selected with `SET_TEAM`. The task instructs the agent to call `MOVIE_SEARCH_TOOL` and answer using the returned movie documents.
 
     ```sql
+    <copy>
     EXEC DBMS_CLOUD_AI_AGENT.SET_TEAM('MOVIE_AGENT_TEAM');
 
     SELECT AI AGENT "Tell me about movies with superheroes saving others";
+    </copy>
     ```
 
     Check that the answer names a retrieved movie and explains why it fits the question. You will inspect the supporting documents in Task 5. Rankings and wording can vary with the embedding and generative models.
@@ -277,11 +301,15 @@ The agent defines the assistant's role. The task tells it how to answer, and the
     Run each query separately after setting the team in Task 4. Observe how the same `MOVIE_SEARCH_TOOL` handles different natural-language requests.
 
     ```sql
+    <copy>
     SELECT AI AGENT "Which movie is about a rescue mission during an invasion?";
+    </copy>
     ```
 
     ```sql
+    <copy>
     SELECT AI AGENT "Which movie features a group of heroes working together against an alien threat?";
+    </copy>
     ```
 
     Compare the recommendations. Does each answer reflect the theme of its question? The next step lets you check the movie documents the tool actually returned.
@@ -289,6 +317,7 @@ The agent defines the assistant's role. The task tells it how to answer, and the
 2. Inspect the tool history to confirm that the agent called your retrieval tool.
 
     ```sql
+    <copy>
     SELECT team_exec_id,
            tool_name,
            agent_name,
@@ -302,6 +331,7 @@ The agent defines the assistant's role. The task tells it how to answer, and the
     WHERE tool_name = 'MOVIE_SEARCH_TOOL'
     ORDER BY start_date DESC
     FETCH FIRST 5 ROWS ONLY;
+    </copy>
     ```
 
     Find the tool call for your latest question. `INPUT` shows the value passed to `p_query`; `OUTPUT` contains the retrieved movie JSON. Compare those documents with the answer. Note the `TEAM_EXEC_ID` to find the same run in the next step. Without a corresponding tool call, the history does not confirm that the agent used your retrieval tool.
@@ -309,6 +339,7 @@ The agent defines the assistant's role. The task tells it how to answer, and the
 3. Inspect the team and task history for the same runs.
 
     ```sql
+    <copy>
     SELECT team_exec_id,
            team_name,
            start_date,
@@ -318,9 +349,11 @@ The agent defines the assistant's role. The task tells it how to answer, and the
     WHERE team_name = 'MOVIE_AGENT_TEAM'
     ORDER BY start_date DESC
     FETCH FIRST 5 ROWS ONLY;
+    </copy>
     ```
 
     ```sql
+    <copy>
     SELECT team_exec_id,
            agent_name,
            task_name,
@@ -331,6 +364,7 @@ The agent defines the assistant's role. The task tells it how to answer, and the
     WHERE task_name = 'ANSWER_MOVIE_TASK'
     ORDER BY start_date DESC
     FETCH FIRST 5 ROWS ONLY;
+    </copy>
     ```
 
     Match the `TEAM_EXEC_ID` across the three views. Look for a `SUCCEEDED` state, a call to `MOVIE_SEARCH_TOOL`, and an answer supported by the tool output. These records trace the question through the team, search function, and final response.

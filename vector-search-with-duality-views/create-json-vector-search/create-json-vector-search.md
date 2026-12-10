@@ -17,6 +17,7 @@ Estimated Time: 20 minutes
 1. Load the movie JSON files into a database collection.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_CLOUD.COPY_COLLECTION(
         collection_name => 'MOVIE_COLLECTION',
@@ -25,6 +26,7 @@ Estimated Time: 20 minutes
       );
     END;
     /
+    </copy>
     ```
 
     `COPY_COLLECTION` creates the collection if needed and loads the JSON documents from the matching files. The imported collection, `MOVIE_COLLECTION`, stores these documents in its `DATA` column.
@@ -32,8 +34,10 @@ Estimated Time: 20 minutes
 2. Confirm that the collection contains 3800 documents.
 
     ```sql
+    <copy>
     SELECT COUNT(*) AS movie_count
     FROM movie_collection;
+    </copy>
     ```
 
 ## Task 2: Create the SQL movie table and copy the documents
@@ -41,11 +45,13 @@ Estimated Time: 20 minutes
 1. Create the table used by the remaining labs.
 
     ```sql
+    <copy>
     CREATE TABLE movies (
       id         VARCHAR2(255) CONSTRAINT movies_pk PRIMARY KEY,
       data       JSON NOT NULL,
       embedding_e5_small VECTOR(384, FLOAT32)
     );
+    </copy>
     ```
 
     `DATA` keeps the original application document. `EMBEDDING_E5_SMALL` is separate semantic-search metadata. Lab 2 populates this column with the 384-dimensional multilingual E5-small model. If you use another model, change the vector dimension to match it.
@@ -53,12 +59,14 @@ Estimated Time: 20 minutes
 2. Copy each MongoDB document identifier and its original JSON into the table. Leave the `embedding_e5_small` column empty for now.
 
     ```sql
+    <copy>
     INSERT INTO movies (id, data)
     SELECT JSON_VALUE(data, '$._id') AS id,
            data
     FROM movie_collection;
 
     COMMIT;
+    </copy>
     ```
 
     `MOVIES.ID` uses the `_id` value from each JSON document. Lab 2 stores embeddings in a separate relational column, leaving `DATA` unchanged.
@@ -66,11 +74,13 @@ Estimated Time: 20 minutes
 3. Verify the copied documents.
 
     ```sql
+    <copy>
     SELECT id,
            JSON_VALUE(data, '$.title') AS title,
            JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year
     FROM movies
     FETCH FIRST 5 ROWS ONLY;
+    </copy>
     ```
 
 ## Task 3: Create the text index
@@ -78,9 +88,11 @@ Estimated Time: 20 minutes
 1. Create a JSON search index for keyword search.
 
     ```sql
+    <copy>
     CREATE SEARCH INDEX title_idx
     ON movies (data)
     FOR JSON;
+    </copy>
     ```
 
     Lab 2 creates the HNSW vector index after populating the movie-summary embeddings.
@@ -90,10 +102,12 @@ Estimated Time: 20 minutes
 1. Use the JSON search index to find movie titles that contain `Avengers`.
 
     ```sql
+    <copy>
     SELECT JSON_VALUE(data, '$.title') AS title,
            JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year
     FROM movies
     WHERE JSON_TEXTCONTAINS(data, '$.title', 'Avengers');
+    </copy>
     ```
 
     This lexical search matches words in the indexed `title` text. In Lab 2, you will use a vector index to search movie summaries by meaning.
@@ -101,22 +115,26 @@ Estimated Time: 20 minutes
 2. Search for movies with either `Avengers` or `Captain` in the title.
 
     ```sql
+    <copy>
     SELECT JSON_VALUE(data, '$.title') AS title,
            JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year
     FROM movies
     WHERE JSON_TEXTCONTAINS(data, '$.title', 'Avengers OR Captain')
     FETCH FIRST 5 ROWS ONLY;
+    </copy>
     ```
 
 3. Search for movies that match either of two genre keywords.
 
     ```sql
+    <copy>
     SELECT JSON_VALUE(data, '$.title') AS title,
            JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year,
            JSON_QUERY(data, '$.genre') AS genre
     FROM movies
     WHERE JSON_TEXTCONTAINS(data, '$.genre', 'Action OR Comedy')
     FETCH FIRST 5 ROWS ONLY;
+    </copy>
     ```
 
     `OR` is a match-any operator. This query returns a movie when its `genre` array contains `Action`, `Comedy`, or both.

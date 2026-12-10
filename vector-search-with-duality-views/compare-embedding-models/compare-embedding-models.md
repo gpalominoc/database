@@ -23,6 +23,7 @@ Estimated Time: 20 minutes
 1. Load the model into the database using the E5-base PAR URL created in Get Ready.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_VECTOR.LOAD_ONNX_MODEL_CLOUD(
         model_name => 'MULTILINGUAL_E5_BASE',
@@ -31,6 +32,7 @@ Estimated Time: 20 minutes
       );
     END;
     /
+    </copy>
     ```
 
     Replace `<multilingual-e5-base-onnx-model-url>` with the E5-base PAR URL from Get Ready.
@@ -40,6 +42,7 @@ Estimated Time: 20 minutes
 1. Check the output dimension from the loaded E5-base model before changing the table.
 
     ```sql
+    <copy>
     SELECT VECTOR_DIMS(
              VECTOR_EMBEDDING(
                MULTILINGUAL_E5_BASE
@@ -47,6 +50,7 @@ Estimated Time: 20 minutes
              )
            ) AS model_dimensions
     FROM dual;
+    </copy>
     ```
 
     Confirm that the model returns `768`. The result determines the dimension required by the new vector column.
@@ -54,8 +58,10 @@ Estimated Time: 20 minutes
 2. Add a vector column sized for E5-base.
 
     ```sql
+    <copy>
     ALTER TABLE movies
     ADD embedding_e5_base VECTOR(768, FLOAT32);
+    </copy>
     ```
 
     The new column does not alter the original JSON in `DATA` or the existing 384-dimensional `EMBEDDING_E5_SMALL` column. Each model uses its own vector column and index.
@@ -67,6 +73,7 @@ Estimated Time: 20 minutes
     `MOVIES` already contains the movie rows created in Lab 1, so update the new column instead of inserting duplicate rows.
 
     ```sql
+    <copy>
     UPDATE movies
     SET embedding_e5_base =
         VECTOR_EMBEDDING(
@@ -75,6 +82,7 @@ Estimated Time: 20 minutes
         );
 
     COMMIT;
+    </copy>
     ```
 
 2. Gather optimizer statistics on `MOVIES` after populating the embeddings and before creating the vector index.
@@ -82,6 +90,7 @@ Estimated Time: 20 minutes
     Run this block as the workshop user who owns `MOVIES`. The statistics describe the populated table and help the optimizer estimate query costs and choose an access path.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_STATS.GATHER_TABLE_STATS(
         ownname          => USER,
@@ -90,16 +99,19 @@ Estimated Time: 20 minutes
       );
     END;
     /
+    </copy>
     ```
 
 3. Create an HNSW index for the new column.
 
     ```sql
+    <copy>
     CREATE VECTOR INDEX summary_base_vec_idx
     ON movies (embedding_e5_base)
     ORGANIZATION INMEMORY NEIGHBOR GRAPH
     DISTANCE COSINE
     WITH TARGET ACCURACY 95;
+    </copy>
     ```
 
 ## Task 4: Search with multilingual E5-base
@@ -107,6 +119,7 @@ Estimated Time: 20 minutes
 1. Run a semantic search using the E5-base vector column and the same model for the query embedding.
 
     ```sql
+    <copy>
     SELECT JSON_VALUE(data, '$.title') AS title,
            JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year,
            JSON_QUERY(data, '$.genre'
@@ -121,6 +134,7 @@ Estimated Time: 20 minutes
                COSINE
              )
     FETCH FIRST 5 ROWS ONLY;
+    </copy>
     ```
 
 2. Compare these titles with the E5-small search from Lab 2.
@@ -133,6 +147,7 @@ Estimated Time: 20 minutes
 1. Add metadata filters to the E5-base semantic search. Find movies about a team of heroes and limit the results to Action movies released in 2000 or later.
 
     ```sql
+    <copy>
     SELECT JSON_VALUE(m.data, '$.title'
                       RETURNING VARCHAR2(200)) AS title,
            JSON_VALUE(m.data, '$.year'
@@ -152,6 +167,7 @@ Estimated Time: 20 minutes
              )
     FETCH FIRST 5 ROWS ONLY
     WITH TARGET ACCURACY 90;
+    </copy>
     ```
 
     The E5-base vector search ranks the matches by meaning. The `WHERE` clause applies structured filters from the movie document.
@@ -163,6 +179,7 @@ Estimated Time: 20 minutes
     `JSON_TEXTCONTAINS` uses the `TITLE_IDX` JSON search index on `MOVIES.DATA`. The vector branch searches the relational `EMBEDDING_E5_BASE` column using the matching embedding model.
 
     ```sql
+    <copy>
     -- Text results INTERSECT vector results
     WITH text_results AS (
       SELECT JSON_VALUE(data, '$.title' RETURNING VARCHAR2(200)) AS title,
@@ -194,6 +211,7 @@ Estimated Time: 20 minutes
     FROM vector_results
     ORDER BY year, title
     FETCH FIRST 3 ROWS ONLY;
+    </copy>
     ```
 
     `INTERSECT` returns distinct title, year, and genre combinations found by both searches. The vector branch uses `VECTOR_DISTANCE` to rank its 20 nearest candidates. The output contains only movie fields. The final query sorts the shared results by year and title and returns at most three rows.

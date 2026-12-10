@@ -19,6 +19,7 @@ Estimated Time: 20 minutes
 1. Use the PAR URL from Get Ready to load `MULTILINGUAL_E5_SMALL` with `DBMS_VECTOR.LOAD_ONNX_MODEL_CLOUD`.
 
     ```sql
+    <copy>
     BEGIN
       DBMS_VECTOR.LOAD_ONNX_MODEL_CLOUD(
         model_name => 'MULTILINGUAL_E5_SMALL',
@@ -27,6 +28,7 @@ Estimated Time: 20 minutes
       );
     END;
     /
+    </copy>
     ```
 
     Replace `<multilingual-e5-small-onnx-model-url>` with the Object Storage PAR URL for the extracted `.onnx` file. The loaded model generates 384-dimensional vectors.
@@ -34,6 +36,7 @@ Estimated Time: 20 minutes
 2. Check the output dimension from the loaded model before you populate the table.
 
     ```sql
+    <copy>
     SELECT VECTOR_DIMS(
              VECTOR_EMBEDDING(
                MULTILINGUAL_E5_SMALL
@@ -41,6 +44,7 @@ Estimated Time: 20 minutes
              )
            ) AS model_dimensions
     FROM dual;
+    </copy>
     ```
 
     Confirm that the model returns `384`, which matches the `embedding_e5_small VECTOR(384, FLOAT32)` column created in Lab 1.
@@ -50,6 +54,7 @@ Estimated Time: 20 minutes
 1. Generate an embedding from each movie summary and store it in the empty vector column.
 
     ```sql
+    <copy>
     UPDATE movies
     SET embedding_e5_small =
         VECTOR_EMBEDDING(
@@ -58,6 +63,7 @@ Estimated Time: 20 minutes
         );
 
     COMMIT;
+    </copy>
     ```
 
     This update leaves the original JSON in `DATA` unchanged. It stores the embedding outside the document in the relational `EMBEDDING_E5_SMALL` `VECTOR` column, so search metadata can evolve independently. In Lab 3, you will add `EMBEDDING_E5_BASE` to the same movie rows. This second relational vector column has its own dimensions and index, without duplicating or re-ingesting the documents.
@@ -65,18 +71,22 @@ Estimated Time: 20 minutes
 2. Verify that the number of generated vectors matches the number of document rows.
 
     ```sql
+    <copy>
     SELECT COUNT(*) AS embedded_movies
     FROM movies
     WHERE embedding_e5_small IS NOT NULL;
+    </copy>
     ```
 
 3. See how the dimensions of vectors in `EMBEDDING_E5_SMALL` match the embedding model's output dimensions.
 
     ```sql
+    <copy>
     SELECT VECTOR_DIMS(m.embedding_e5_small) AS populated_dimensions
     FROM movies m
     WHERE m.embedding_e5_small IS NOT NULL
     FETCH FIRST 1 ROW ONLY;
+    </copy>
     ```
 
     Confirm that `populated_dimensions` returns `384`, matching the model dimension you verified in Task 1.
@@ -84,11 +94,13 @@ Estimated Time: 20 minutes
 4. Create an HNSW vector index over the populated E5-small embeddings.
 
     ```sql
+    <copy>
     CREATE VECTOR INDEX summary_vec_idx
     ON movies (embedding_e5_small)
     ORGANIZATION INMEMORY NEIGHBOR GRAPH
     DISTANCE COSINE
     WITH TARGET ACCURACY 95;
+    </copy>
     ```
 
     This index uses the embeddings you generated and committed. It indexes the relational `EMBEDDING_E5_SMALL` column and leaves the original JSON documents in `DATA` unchanged. Task 3 uses the same `COSINE` distance metric to search these vectors.
@@ -98,6 +110,7 @@ Estimated Time: 20 minutes
 1. Generate an embedding for a natural-language movie request and order rows by vector distance.
 
     ```sql
+    <copy>
     SELECT JSON_VALUE(m.data, '$.title'
                       RETURNING VARCHAR2(200)) AS title,
            JSON_VALUE(m.data, '$.year'
@@ -117,6 +130,7 @@ Estimated Time: 20 minutes
              )
     FETCH FIRST 5 ROWS ONLY
     WITH TARGET ACCURACY 90;
+    </copy>
     ```
 
     This query returns the title, year, genre, and main subject for the five closest movies. Compare the results with the keyword search from Lab 1.
@@ -126,6 +140,7 @@ Estimated Time: 20 minutes
 1. Add metadata filters to the semantic search. Find movies about a team of heroes and limit the results to Action movies released in 2000 or later.
 
     ```sql
+    <copy>
     SELECT JSON_VALUE(m.data, '$.title'
                       RETURNING VARCHAR2(200)) AS title,
            JSON_VALUE(m.data, '$.year'
@@ -145,6 +160,7 @@ Estimated Time: 20 minutes
              )
     FETCH FIRST 5 ROWS ONLY
     WITH TARGET ACCURACY 90;
+    </copy>
     ```
 
     Vector search ranks the matches by meaning. The `WHERE` clause applies structured filters from the movie document.
@@ -156,6 +172,7 @@ Estimated Time: 20 minutes
     `JSON_TEXTCONTAINS` uses the `TITLE_IDX` JSON search index on `MOVIES.DATA`. The vector branch searches the relational `EMBEDDING_E5_SMALL` column using the matching embedding model.
 
     ```sql
+    <copy>
     -- Text results INTERSECT vector results
     WITH text_results AS (
       SELECT JSON_VALUE(data, '$.title' RETURNING VARCHAR2(200)) AS title,
@@ -187,6 +204,7 @@ Estimated Time: 20 minutes
     FROM vector_results
     ORDER BY year, title
     FETCH FIRST 3 ROWS ONLY;
+    </copy>
     ```
 
     `INTERSECT` returns distinct title, year, and genre combinations found by both searches. The vector branch uses `VECTOR_DISTANCE` to rank its 20 nearest candidates. The output contains only movie fields. The final query sorts the shared results by year and title and returns at most three rows.

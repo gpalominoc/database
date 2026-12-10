@@ -21,6 +21,7 @@ Estimated Time: 30 minutes
 1. Create a JSON-relational duality view that maps the movie identifier, JSON fields, and `embedding_e5_base` vector into a single document.
 
     ```sql
+    <copy>
     CREATE OR REPLACE JSON RELATIONAL DUALITY VIEW movies_dv AS
     SELECT JSON {
         '_id': id,
@@ -29,14 +30,17 @@ Estimated Time: 30 minutes
     }
     FROM movies
     WITH UPDATE INSERT DELETE;
+    </copy>
     ```
 
 2. Query the view and inspect one movie document.
 
     ```sql
+    <copy>
     SELECT JSON_SERIALIZE(data RETURNING CLOB PRETTY) AS movie_document
     FROM movies_dv
     FETCH FIRST 1 ROW ONLY;
+    </copy>
     ```
 
     The returned document contains the `_id`, the original movie JSON under `movie`, and the E5-base vector under `embedding`. The duality view does not copy or re-ingest the source JSON.
@@ -48,6 +52,7 @@ Estimated Time: 30 minutes
     Query `MOVIES_DV` directly and extract its top-level `embedding` field with `JSON_VALUE(... RETURNING VECTOR)`. Leave the dimensions and element format unspecified here so the optimizer can use the underlying vector index. The relational `EMBEDDING_E5_BASE` column already defines the 768-dimensional `FLOAT32` vector type.
 
     ```sql
+    <copy>
     SELECT JSON_SERIALIZE(m.data RETURNING CLOB PRETTY) AS movie_document
     FROM movies_dv m
     ORDER BY VECTOR_DISTANCE(
@@ -64,6 +69,7 @@ Estimated Time: 30 minutes
              )
     FETCH FIRST 5 ROWS ONLY
     WITH TARGET ACCURACY 90;
+    </copy>
     ```
 
     The query reads each result directly from the duality view as a JSON document. Compare these documents with the E5-small results from Lab 2.
@@ -77,6 +83,7 @@ Estimated Time: 30 minutes
 2. Generate the execution plan for the same query.
 
     ```sql
+    <copy>
     EXPLAIN PLAN FOR
     SELECT JSON_SERIALIZE(m.data RETURNING CLOB PRETTY) AS movie_document
     FROM movies_dv m
@@ -94,13 +101,16 @@ Estimated Time: 30 minutes
              )
     FETCH FIRST 5 ROWS ONLY
     WITH TARGET ACCURACY 90;
+    </copy>
     ```
 
 3. Display the execution plan.
 
     ```sql
+    <copy>
     SELECT *
     FROM TABLE(DBMS_XPLAN.DISPLAY);
+    </copy>
     ```
 
     Review the plan to see whether Oracle rewrites the JSON-vector expression to the underlying `MOVIES.EMBEDDING_E5_BASE` column.
@@ -114,6 +124,7 @@ Estimated Time: 30 minutes
     Match `_id` as `VARCHAR2(255)` to preserve the original document identifier and match the type of `MOVIES.ID`.
 
     ```sql
+    <copy>
     WITH nearest_movies AS (
       SELECT m.id
       FROM movies m
@@ -139,6 +150,7 @@ Estimated Time: 30 minutes
     FROM movies_dv d
     JOIN nearest_movies n
       ON JSON_VALUE(d.data, '$._id' RETURNING VARCHAR2(255)) = n.id;
+    </copy>
     ```
 
 ## Task 5: Combine text and vector results with INTERSECT
@@ -150,6 +162,7 @@ Estimated Time: 30 minutes
     `JSON_TEXTCONTAINS` uses the `TITLE_IDX` JSON search index on `MOVIES.DATA`. The vector branch returns fields from `MOVIES_DV`. Its ID subquery ranks the relational `EMBEDDING_E5_BASE` column using `SUMMARY_BASE_VEC_IDX`.
 
     ```sql
+    <copy>
     -- Text results INTERSECT vector results
     WITH text_results AS (
       SELECT JSON_VALUE(data, '$.title' RETURNING VARCHAR2(200)) AS title,
@@ -189,6 +202,7 @@ Estimated Time: 30 minutes
     FROM vector_results
     ORDER BY year, title
     FETCH FIRST 3 ROWS ONLY;
+    </copy>
     ```
 
     `INTERSECT` returns distinct title, year, and genre combinations found by both searches. The vector branch uses `VECTOR_DISTANCE` to rank its 20 nearest candidates. The output contains only movie fields. The final query sorts the shared results by year and title and returns at most three rows.

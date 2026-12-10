@@ -64,7 +64,9 @@ If you want to learn more, see [AI Vector Search Overview](https://docs.oracle.c
 1. In Database Actions, confirm that you can run a simple query in the SQL worksheet.
 
     ```sql
+    <copy>
     SELECT CURRENT_USER FROM dual;
+    </copy>
     ```
 
     Keep this worksheet open. The remaining labs use SQL only.
