@@ -54,10 +54,10 @@ Estimated Time: 25 minutes
 
     ```sql
     <copy>
-    SELECT JSON_SERIALIZE(m.data RETURNING CLOB PRETTY) AS movie_document
-    FROM movies_dv m
+    SELECT JSON_SERIALIZE(d.data RETURNING CLOB PRETTY) AS movie_document
+    FROM movies_dv d
     ORDER BY VECTOR_DISTANCE(
-               JSON_VALUE(m.data, '$.movie.embedding_e5_base' RETURNING VECTOR),
+               JSON_VALUE(d.data, '$.movie.embedding_e5_base' RETURNING VECTOR),
                VECTOR_EMBEDDING(
                  MULTILINGUAL_E5_BASE
                  USING 'a team of heroes working together to protect others' AS data
@@ -80,10 +80,10 @@ Estimated Time: 25 minutes
     ```sql
     <copy>
     EXPLAIN PLAN FOR
-    SELECT JSON_SERIALIZE(m.data RETURNING CLOB PRETTY) AS movie_document
-    FROM movies_dv m
+    SELECT JSON_SERIALIZE(d.data RETURNING CLOB PRETTY) AS movie_document
+    FROM movies_dv d
     ORDER BY VECTOR_DISTANCE(
-               JSON_VALUE(m.data, '$.movie.embedding_e5_base' RETURNING VECTOR),
+               JSON_VALUE(d.data, '$.movie.embedding_e5_base' RETURNING VECTOR),
                VECTOR_EMBEDDING(
                  MULTILINGUAL_E5_BASE
                  USING 'a team of heroes working together to protect others' AS data
@@ -110,35 +110,29 @@ Estimated Time: 25 minutes
 
 ## Task 4: Combine semantic search with filters
 
-1. Filter the indexed base-table search and retrieve movie fields through the duality view.
+1. Apply year and genre filters directly to the documents returned by `MOVIES_DV`.
 
-    The subquery applies the relational year filter and JSON genre filter, then ranks the E5-base JSON vectors. Its extraction expression matches the function-based HNSW index. The outer query reads `MOVIES_DV` and matches the document identifier as `VARCHAR2(255)`.
+    The top-level `year` field maps to the relational year column. The nested `movie.genre` array and `movie.embedding_e5_base` vector map to the stored JSON attributes. Use these document paths for both filtering and ranking through the view.
 
     ```sql
     <copy>
-    WITH nearest_movies AS (
-      SELECT m.id
-      FROM movies m
-      WHERE m.year >= 2000
-        AND JSON_EXISTS(m.data, '$.genre[*]?(@ == "Action")')
-      ORDER BY VECTOR_DISTANCE(
-                 JSON_VALUE(m.data, '$.embedding_e5_base' RETURNING VECTOR),
-                 VECTOR_EMBEDDING(
-                   MULTILINGUAL_E5_BASE
-                   USING 'a team of heroes working together to protect others' AS data
-                 ),
-                 COSINE
-               )
-      FETCH APPROX FIRST 5 ROWS ONLY
-      WITH TARGET ACCURACY 90
-    )
     SELECT JSON_VALUE(d.data, '$.movie_id' RETURNING NUMBER) AS movie_id,
            JSON_VALUE(d.data, '$.title' RETURNING VARCHAR2(500)) AS title,
            JSON_VALUE(d.data, '$.year' RETURNING NUMBER) AS year,
            JSON_QUERY(d.data, '$.movie.genre' RETURNING CLOB) AS genre
     FROM movies_dv d
-    JOIN nearest_movies n
-      ON JSON_VALUE(d.data, '$._id' RETURNING VARCHAR2(255)) = n.id;
+    WHERE JSON_VALUE(d.data, '$.year' RETURNING NUMBER) >= 2000
+      AND JSON_EXISTS(d.data, '$.movie.genre[*]?(@ == "Action")')
+    ORDER BY VECTOR_DISTANCE(
+               JSON_VALUE(d.data, '$.movie.embedding_e5_base' RETURNING VECTOR),
+               VECTOR_EMBEDDING(
+                 MULTILINGUAL_E5_BASE
+                 USING 'a team of heroes working together to protect others' AS data
+               ),
+               COSINE
+             )
+    FETCH APPROX FIRST 5 ROWS ONLY
+    WITH TARGET ACCURACY 90;
     </copy>
     ```
 
