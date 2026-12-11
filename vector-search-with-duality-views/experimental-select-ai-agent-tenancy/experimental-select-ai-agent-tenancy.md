@@ -20,7 +20,7 @@ Estimated Time: 30 minutes
 ### Prerequisites
 
 - A paid OCI tenancy with access to OCI Generative AI.
-- Completed Labs 1 through 4, including the populated E5-base embeddings and `MOVIES_DV`.
+- Completed Labs 1 through 4, including the E5-base JSON embeddings, their function-based HNSW index, and `MOVIES_DV`.
 - A database with Select AI Agent available and permission to create PL/SQL functions.
 - Access to an OCI API signing key and a compartment with an approved Generative AI chat model.
 
@@ -82,7 +82,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
 
     The `provider_endpoint` attribute is optional for the default public endpoint. Supply your regional endpoint or remove that attribute.
 
-    The `object_list` identifies `MOVIES_DV` as database context for SQL generation. Database privileges control access to the data. The view exposes movie JSON under `movie` and the E5-base vector under `embedding`.
+    The `object_list` identifies `MOVIES_DV` as database context for SQL generation. Database privileges control access to the data. The view exposes relational movie fields at the top level and JSON attributes under `movie`. The E5-base vector is nested at `$.movie.embedding_e5_base`.
 
     ```sql
     <copy>
@@ -103,7 +103,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
           ],
           "annotations": true,
           "temperature": 0.4,
-          "additional_instructions": "Use the movie property in MOVIES_DV for movie facts. The embedding property is an E5-base retrieval vector, not movie content; do not describe or return vector values."
+          "additional_instructions": "MOVIES_DV contains top-level movie_id, title, and year, with summary, genre, and crew under movie. The movie.embedding_e5_base property is a retrieval vector; do not describe or return vector values."
         }'
       );
     END;
@@ -129,7 +129,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
 
 1. Create a function that embeds a movie question with E5-base and searches the duality view.
 
-    The function searches the view's `embedding` field, which maps to `MOVIES.EMBEDDING_E5_BASE`. It returns up to five `movie` objects as newline-delimited JSON. These documents supply the agent's context. The response contains movie data without the vector values.
+    The function searches `$.movie.embedding_e5_base`, which maps to the E5-base vector inside `MOVIES.DATA`. It returns up to five documents containing the relational movie fields and JSON attributes. `JSON_TRANSFORM` removes the embedding from each returned document, keeping vector values out of the agent's context.
 
     ```sql
     <copy>
@@ -143,12 +143,17 @@ If your administrator has already prepared a profile, use its name wherever `OCI
       DBMS_LOB.CREATETEMPORARY(l_context, TRUE);
 
       FOR movie_row IN (
-        SELECT JSON_QUERY(m.data, '$.movie' RETURNING CLOB) AS movie_document
+        SELECT JSON_SERIALIZE(
+                 JSON_TRANSFORM(
+                   m.data,
+                   REMOVE '$.movie.embedding_e5_base'
+                 ) RETURNING CLOB
+               ) AS movie_document
         FROM movies_dv m
         ORDER BY VECTOR_DISTANCE(
                    JSON_VALUE(
                      m.data,
-                     '$.embedding'
+                     '$.movie.embedding_e5_base'
                      RETURNING VECTOR
                    ),
                    VECTOR_EMBEDDING(
@@ -157,7 +162,7 @@ If your administrator has already prepared a profile, use its name wherever `OCI
                    ),
                    COSINE
                  )
-        FETCH FIRST 5 ROWS ONLY
+        FETCH APPROX FIRST 5 ROWS ONLY
         WITH TARGET ACCURACY 90
       ) LOOP
         DBMS_LOB.APPEND(l_context, movie_row.movie_document);
@@ -369,7 +374,7 @@ The agent defines the assistant's role. The task tells it how to answer, and the
 
     Match the `TEAM_EXEC_ID` across the three views. Look for a `SUCCEEDED` state, a call to `MOVIE_SEARCH_TOOL`, and an answer supported by the tool output. These records trace the question through the team, search function, and final response.
 
-You have built a movie assistant over the same JSON and relational embeddings used in the earlier labs. The duality view supplies the movie documents and retrieval vectors through one interface. The tool makes that search available to the agent.
+You have built a movie assistant over the hybrid movie table. The duality view combines relational movie fields with JSON attributes and the E5-base retrieval vector. The tool searches that view and passes movie facts to the agent without exposing the embedding.
 
 ## Learn More
 
@@ -380,4 +385,4 @@ You have built a movie assistant over the same JSON and relational embeddings us
 ## Acknowledgements
 
 * **Author** - Gael Palomino
-* **Last Updated By/Date** - Gael Palomino, November 2026
+* **Last Updated By/Date** - Gael Palomino, December 2026

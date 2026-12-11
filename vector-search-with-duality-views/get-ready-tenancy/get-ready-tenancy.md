@@ -42,7 +42,7 @@ Estimated Time: 15 minutes
     - Extract the archive into a different local folder, such as `models/e5-base/`, and locate `multilingual_e5_base.onnx`.
     - E5-base produces 768-dimensional vectors.
 
-    The embedding model shapes semantic-search quality. Models represent meaning differently. More dimensions can capture finer distinctions and may improve results. This workshop provides E5-small and E5-base for a consistent lab experience. You can also bring a compatible ONNX model. Use its dimension count when you define the vector column.
+    The embedding model shapes semantic-search quality. Models represent meaning differently. More dimensions can capture finer distinctions and may improve results. This workshop provides E5-small and E5-base for a consistent lab experience. You can also bring a compatible ONNX model. Match the relational vector column dimensions to your model, and verify the dimensions of vectors stored inside JSON.
 
 3. Open the OCI navigation menu. Select **Storage**, then **Buckets**. Select the compartment in your tenancy where you want to store the models. Create a bucket or open one where you can upload files.
 
@@ -74,4 +74,4 @@ If you want to learn more, see [AI Vector Search Overview](https://docs.oracle.c
 ## Acknowledgements
 
 * **Author** - Gael Palomino
-* **Last Updated By/Date** - Gael Palomino, November 2026
+* **Last Updated By/Date** - Gael Palomino, December 2026

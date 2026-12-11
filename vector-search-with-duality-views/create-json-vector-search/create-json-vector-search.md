@@ -1,16 +1,20 @@
-# Lab 1: Create JSON and Vector Data, Then Run Text Search
+# Lab 1: Create a Hybrid Movie Table
 
 ## Introduction
 
-Create a movie search table with a stable identifier, the original JSON document, and a separate vector column for semantic metadata. You can add, rebuild, or drop a vector index while keeping the application JSON unchanged.
+Build a movie catalog that combines relational columns, JSON attributes, and a vector column in one table. Store identifiers, title, and year as relational values. Keep the summary, genre, and crew in JSON so the application can retain nested and optional attributes.
 
-Estimated Time: 20 minutes
+You will extract selected values from the imported collection and remove them from the JSON stored in the new table. The source collection remains available. Later labs add semantic search and expose the hybrid rows through a JSON-relational duality view.
+
+Estimated Time: 15 minutes
 
 ### Objectives
 
-- Create the movie table with `id`, JSON `data`, and an embedding vector.
-- Load the movie documents and create an Oracle Text index.
-- Run a keyword search in SQL.
+- Import the movie documents.
+- Extract identifiers, title, and year into physical relational columns.
+- Preserve the remaining attributes in a native JSON column.
+- Prepare a relational vector column for E5-small.
+- Query relational values and JSON attributes together.
 
 ## Task 1: Import the movie collection
 
@@ -29,7 +33,7 @@ Estimated Time: 20 minutes
     </copy>
     ```
 
-    `COPY_COLLECTION` creates the collection if needed and loads the JSON documents from the matching files. The imported collection, `MOVIE_COLLECTION`, stores these documents in its `DATA` column.
+    `COPY_COLLECTION` creates the collection if needed and loads the documents into `MOVIE_COLLECTION.DATA`.
 
 2. Confirm that the collection contains 3800 documents.
 
@@ -40,106 +44,87 @@ Estimated Time: 20 minutes
     </copy>
     ```
 
-## Task 2: Create the SQL movie table and copy the documents
+## Task 2: Create the hybrid movie table
 
 1. Create the table used by the remaining labs.
 
     ```sql
     <copy>
     CREATE TABLE movies (
-      id         VARCHAR2(255) CONSTRAINT movies_pk PRIMARY KEY,
-      data       JSON NOT NULL,
-      embedding_e5_small VECTOR(384, FLOAT32)
+      id                  VARCHAR2(255) CONSTRAINT movies_pk PRIMARY KEY,
+      movie_id            NUMBER NOT NULL,
+      title               VARCHAR2(500 CHAR) NOT NULL,
+      year                NUMBER(4) NOT NULL,
+      data                JSON NOT NULL,
+      embedding_e5_small  VECTOR(384, FLOAT32)
     );
     </copy>
     ```
 
-    `DATA` keeps the original application document. `EMBEDDING_E5_SMALL` is separate semantic-search metadata. Lab 2 populates this column with the 384-dimensional multilingual E5-small model. If you use another model, change the vector dimension to match it.
+    `ID` preserves the imported document's `_id`; `MOVIE_ID` preserves its numeric catalog identifier. `TITLE` and `YEAR` are physical relational columns. `DATA` holds the remaining attributes, including `summary`, `genre`, `crew`, and `cast`.
 
-2. Copy each MongoDB document identifier and its original JSON into the table. Leave the `embedding_e5_small` column empty for now.
+    Lab 2 populates `EMBEDDING_E5_SMALL` with the 384-dimensional multilingual E5-small model. Lab 3 adds the E5-base vector inside `DATA`, giving you two storage patterns to compare.
+
+2. Extract the relational values with `JSON_VALUE`. Use `JSON_TRANSFORM` to remove those values from the JSON assigned to `DATA`.
 
     ```sql
     <copy>
-    INSERT INTO movies (id, data)
-    SELECT JSON_VALUE(data, '$._id') AS id,
-           data
+    INSERT INTO movies (id, movie_id, title, year, data)
+    SELECT JSON_VALUE(data, '$._id'
+                      RETURNING VARCHAR2(255) ERROR ON ERROR),
+           JSON_VALUE(data, '$.movie_id'
+                      RETURNING NUMBER ERROR ON ERROR),
+           JSON_VALUE(data, '$.title'
+                      RETURNING VARCHAR2(500) ERROR ON ERROR),
+           JSON_VALUE(data, '$.year'
+                      RETURNING NUMBER ERROR ON ERROR),
+           JSON_TRANSFORM(
+             data,
+             REMOVE '$._id',
+             REMOVE '$.movie_id',
+             REMOVE '$.title',
+             REMOVE '$.year'
+           )
     FROM movie_collection;
 
     COMMIT;
     </copy>
     ```
 
-    `MOVIES.ID` uses the `_id` value from each JSON document. Lab 2 stores embeddings in a separate relational column, leaving `DATA` unchanged.
+    Each promoted field now has one storage location in `MOVIES`. The remaining JSON values retain their source structure. The description is named `summary`; directors remain in `crew` entries whose `job` is `director`.
 
-3. Verify the copied documents.
+## Task 3: Inspect relational columns and JSON attributes
+
+1. Select relational values alongside the genre array stored in JSON.
 
     ```sql
     <copy>
-    SELECT id,
-           JSON_VALUE(data, '$.title') AS title,
-           JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year
-    FROM movies
+    SELECT m.id,
+           m.movie_id,
+           m.title,
+           m.year,
+           JSON_QUERY(m.data, '$.genre' RETURNING CLOB) AS genre
+    FROM movies m
+    ORDER BY m.movie_id
     FETCH FIRST 5 ROWS ONLY;
     </copy>
     ```
 
-## Task 3: Create the text index
-
-1. Create a JSON search index for keyword search.
+2. Inspect the JSON attributes for one movie.
 
     ```sql
     <copy>
-    CREATE SEARCH INDEX title_idx
-    ON movies (data)
-    FOR JSON;
-    </copy>
-    ```
-
-    Lab 2 creates the HNSW vector index after populating the movie-summary embeddings.
-
-## Task 4: Run a text search
-
-1. Use the JSON search index to find movie titles that contain `Avengers`.
-
-    ```sql
-    <copy>
-    SELECT JSON_VALUE(data, '$.title') AS title,
-           JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year
+    SELECT title,
+           JSON_SERIALIZE(data RETURNING CLOB PRETTY) AS movie_attributes
     FROM movies
-    WHERE JSON_TEXTCONTAINS(data, '$.title', 'Avengers');
+    ORDER BY movie_id
+    FETCH FIRST 1 ROW ONLY;
     </copy>
     ```
 
-    This lexical search matches words in the indexed `title` text. In Lab 2, you will use a vector index to search movie summaries by meaning.
-
-2. Search for movies with either `Avengers` or `Captain` in the title.
-
-    ```sql
-    <copy>
-    SELECT JSON_VALUE(data, '$.title') AS title,
-           JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year
-    FROM movies
-    WHERE JSON_TEXTCONTAINS(data, '$.title', 'Avengers OR Captain')
-    FETCH FIRST 5 ROWS ONLY;
-    </copy>
-    ```
-
-3. Search for movies that match either of two genre keywords.
-
-    ```sql
-    <copy>
-    SELECT JSON_VALUE(data, '$.title') AS title,
-           JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year,
-           JSON_QUERY(data, '$.genre') AS genre
-    FROM movies
-    WHERE JSON_TEXTCONTAINS(data, '$.genre', 'Action OR Comedy')
-    FETCH FIRST 5 ROWS ONLY;
-    </copy>
-    ```
-
-    `OR` is a match-any operator. This query returns a movie when its `genre` array contains `Action`, `Comedy`, or both.
+    The JSON contains the summary, genre, crew, and other retained attributes. Its identifier, title, and year now reside in relational columns. Lab 2 uses the summary to generate embeddings and then creates the first HNSW vector index.
 
 ## Acknowledgements
 
 * **Author** - Gael Palomino
-* **Last Updated By/Date** - Gael Palomino, November 2026
+* **Last Updated By/Date** - Gael Palomino, December 2026

@@ -15,8 +15,8 @@
       "filename": "../../get-ready-tenancy/get-ready-tenancy.md"
     },
     {
-      "title": "Lab 1: Create JSON and Vector Data, Then Run Text Search",
-      "description": "Create JSON and vector columns, indexes, and text search.",
+      "title": "Lab 1: Create a Hybrid Movie Table",
+      "description": "Extract relational movie fields and retain descriptive attributes in JSON.",
       "type": "livelabs",
       "filename": "../../create-json-vector-search/create-json-vector-search.md"
     },
@@ -28,13 +28,13 @@
     },
     {
       "title": "Lab 3: Compare Embedding Models on the Same Movie Data",
-      "description": "Add E5-base beside E5-small and compare independent vector searches.",
+      "description": "Compare a relational E5-small vector with E5-base stored and indexed inside JSON.",
       "type": "livelabs",
       "filename": "../../compare-embedding-models/compare-embedding-models.md"
     },
     {
-      "title": "Lab 4: Expose JSON and Vectors with a Duality View",
-      "description": "Query one document shape while retaining vector-index search.",
+      "title": "Lab 4: Expose Hybrid Movie Data with a Duality View",
+      "description": "Expose relational fields and JSON vectors through one document interface.",
       "type": "livelabs",
       "filename": "../../create-duality-view/create-duality-view.md"
     },

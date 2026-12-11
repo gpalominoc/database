@@ -2,25 +2,25 @@
 
 ## Introduction
 
-You can use several embedding models over the same JSON documents. Keep their vector columns and indexes beside the same `DATA` column, and direct each search to the appropriate model. More dimensions can encode finer distinctions, but they do not guarantee better relevance for every language, domain, or question. Compare results with queries that reflect your application.
+Your movie rows already contain an E5-small vector in a relational column. Now add an E5-base vector inside the JSON column and create a function-based HNSW index over it. The movie identifiers, title, and year remain relational. Both embeddings come from the same summary.
 
-Multiple models are useful when applications need different representations of the same data. A multilingual model can support discovery across languages. A larger or domain-tuned model can capture finer distinctions for detailed searches. Each model has its own vector column and index, with embeddings generated from the same movie documents. Applications can use different search paths while you migrate gradually, keeping the original JSON data unchanged.
+Multiple models help when applications need different representations of the same data or when a team wants to migrate gradually. A multilingual model can support discovery across languages, while a domain-tuned model may suit specialized questions. Each model needs its own embeddings and index. More dimensions do not guarantee better relevance; compare results with questions that reflect your application.
 
-In this lab, you migrate from multilingual E5-small to E5-base. E5-small produces 384-dimensional vectors, while E5-base produces 768-dimensional vectors. You will add and index E5-base independently, then run semantic searches with the new model. If you have another compatible ONNX embedding model, repeat this pattern with its own vector column and index.
+This lab provides E5-small and E5-base for a consistent learning experience. E5-small produces 384-dimensional vectors; E5-base produces 768-dimensional vectors. You will keep both models available while comparing relational vector storage with JSON vector storage.
 
 Estimated Time: 20 minutes
 
 ### Objectives
 
-- Load the multilingual E5-base ONNX model prepared in Get Ready.
-- Add a 768-dimensional embedding column without changing the movie JSON.
-- Generate and index E5-base embeddings alongside the existing E5-small embeddings.
-- Run semantic search with the migrated model and compare its results.
-- Combine semantic search with metadata filters and keyword search.
+- Load the multilingual E5-base model prepared in Get Ready.
+- Add E5-base embeddings to the JSON attributes of existing movies.
+- Verify the stored vectors against the model's output dimensions.
+- Create a function-based HNSW index over a JSON vector expression.
+- Compare semantic results and apply relational and JSON filters.
 
 ## Task 1: Load multilingual E5-base
 
-1. Load the model into the database using the E5-base PAR URL created in Get Ready.
+1. Load the model using the E5-base PAR URL created in Get Ready.
 
     ```sql
     <copy>
@@ -35,11 +35,11 @@ Estimated Time: 20 minutes
     </copy>
     ```
 
-    Replace `<multilingual-e5-base-onnx-model-url>` with the E5-base PAR URL from Get Ready.
+    Replace `<multilingual-e5-base-onnx-model-url>` with the PAR URL for the extracted ONNX file.
 
-## Task 2: Add the E5-base embedding column
+## Task 2: Check the E5-base model dimensions
 
-1. Check the output dimension from the loaded E5-base model before changing the table.
+1. Check the output dimension before generating the movie embeddings.
 
     ```sql
     <copy>
@@ -53,41 +53,59 @@ Estimated Time: 20 minutes
     </copy>
     ```
 
-    Confirm that the model returns `768`. The result determines the dimension required by the new vector column.
+    Confirm that the model returns `768`. The JSON field will hold vectors with these dimensions. The existing relational `EMBEDDING_E5_SMALL` column remains available for E5-small searches.
 
-2. Add a vector column sized for E5-base.
+## Task 3: Populate and index the JSON embeddings
 
-    ```sql
-    <copy>
-    ALTER TABLE movies
-    ADD embedding_e5_base VECTOR(768, FLOAT32);
-    </copy>
-    ```
-
-    The new column does not alter the original JSON in `DATA` or the existing 384-dimensional `EMBEDDING_E5_SMALL` column. Each model uses its own vector column and index.
-
-## Task 3: Generate and index the E5-base embeddings
-
-1. Populate the new column with an E5-base embedding for every existing movie summary.
-
-    `MOVIES` already contains the movie rows created in Lab 1, so update the new column instead of inserting duplicate rows.
+1. Add an E5-base embedding to each movie's JSON attributes.
 
     ```sql
     <copy>
     UPDATE movies
-    SET embedding_e5_base =
-        VECTOR_EMBEDDING(
-            MULTILINGUAL_E5_BASE
-            USING JSON_VALUE(data, '$.summary') AS data
-        );
+    SET data = JSON_TRANSFORM(
+                 data,
+                 SET '$.embedding_e5_base' = JSON_SCALAR(
+                   VECTOR_EMBEDDING(
+                     MULTILINGUAL_E5_BASE
+                     USING JSON_VALUE(data, '$.summary') AS data
+                   )
+                 )
+               );
 
     COMMIT;
     </copy>
     ```
 
-2. Gather optimizer statistics on `MOVIES` after populating the embeddings and before creating the vector index.
+    `JSON_SCALAR` converts the SQL vector to a native JSON vector value. `JSON_TRANSFORM` stores it at `$.embedding_e5_base`, alongside the summary, genre, and crew. The existing movie attributes and E5-small vectors retain their values.
 
-    Run this block as the workshop user who owns `MOVIES`. The statistics describe the populated table and help the optimizer estimate query costs and choose an access path.
+2. Verify the number of populated JSON vectors.
+
+    ```sql
+    <copy>
+    SELECT COUNT(*) AS embedded_movies
+    FROM movies m
+    WHERE JSON_VALUE(m.data, '$.embedding_e5_base' RETURNING VECTOR) IS NOT NULL;
+    </copy>
+    ```
+
+    Confirm that the count matches the 3800 movie rows.
+
+3. See how the dimensions stored in JSON match the model's output dimensions.
+
+    ```sql
+    <copy>
+    SELECT VECTOR_DIMS(
+             JSON_VALUE(m.data, '$.embedding_e5_base' RETURNING VECTOR)
+           ) AS populated_dimensions
+    FROM movies m
+    WHERE JSON_VALUE(m.data, '$.embedding_e5_base' RETURNING VECTOR) IS NOT NULL
+    FETCH FIRST 1 ROW ONLY;
+    </copy>
+    ```
+
+    Confirm that `populated_dimensions` returns `768`.
+
+4. Gather optimizer statistics after populating the vectors and before creating the index. Run this block as the user who owns `MOVIES`.
 
     ```sql
     <copy>
@@ -102,121 +120,83 @@ Estimated Time: 20 minutes
     </copy>
     ```
 
-3. Create an HNSW index for the new column.
+5. Create the function-based HNSW index over the vector extracted from JSON.
 
     ```sql
     <copy>
     CREATE VECTOR INDEX summary_base_vec_idx
-    ON movies (embedding_e5_base)
+    ON movies (JSON_VALUE(data, '$.embedding_e5_base' RETURNING VECTOR))
     ORGANIZATION INMEMORY NEIGHBOR GRAPH
     DISTANCE COSINE
-    WITH TARGET ACCURACY 95;
+    WITH TARGET ACCURACY 95
+    ONLINE;
     </copy>
     ```
 
-## Task 4: Search with multilingual E5-base
+    Function-based HNSW indexes require `ONLINE`. The expression extracts one vector per movie. Use the same JSON path, return type, and cosine metric in the searches below so the optimizer can match the index. Each indexed vector must have the same dimensions and element format.
 
-1. Run a semantic search using the E5-base vector column and the same model for the query embedding.
+    E5-small remains in a relational vector column; E5-base now resides in `DATA`. Each has its own HNSW index, and both use the same movie summaries.
 
-    ```sql
-    <copy>
-    SELECT JSON_VALUE(data, '$.title') AS title,
-           JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year,
-           JSON_QUERY(data, '$.genre'
-                      RETURNING VARCHAR2(1000)) AS genre
-    FROM movies
-    ORDER BY VECTOR_DISTANCE(
-               embedding_e5_base,
-               VECTOR_EMBEDDING(
-                 MULTILINGUAL_E5_BASE
-                 USING 'Find a movie about a military rescue mission.' AS data
-               ),
-               COSINE
-             )
-    FETCH FIRST 5 ROWS ONLY;
-    </copy>
-    ```
+## Task 4: Search the JSON embeddings
 
-2. Compare these titles with the E5-small search from Lab 2.
-
-    - Different models can rank the same movies differently. Measure relevance against questions and languages that matter to your application.
-    - To try your own compatible ONNX model, add a vector column with matching dimensions. Load the model, generate vectors, and create a separate index. Keep the existing model and index until you validate the new results.
-
-## Task 5: Combine semantic search with filters
-
-1. Add metadata filters to the E5-base semantic search. Find movies about a team of heroes and limit the results to Action movies released in 2000 or later.
+1. Search using the E5-base JSON vector and the matching model for the query embedding.
 
     ```sql
     <copy>
-    SELECT JSON_VALUE(m.data, '$.title'
-                      RETURNING VARCHAR2(200)) AS title,
-           JSON_VALUE(m.data, '$.year'
-                      RETURNING NUMBER) AS year,
-           JSON_QUERY(m.data, '$.genre'
-                      RETURNING VARCHAR2(1000)) AS genre
+    SELECT m.title,
+           m.year,
+           JSON_QUERY(m.data, '$.genre' RETURNING CLOB) AS genre
     FROM movies m
-    WHERE JSON_VALUE(m.data, '$.year' RETURNING NUMBER) >= 2000
-      AND JSON_EXISTS(m.data, '$.genre[*]?(@ == "Action")')
     ORDER BY VECTOR_DISTANCE(
-               m.embedding_e5_base,
+               JSON_VALUE(m.data, '$.embedding_e5_base' RETURNING VECTOR),
                VECTOR_EMBEDDING(
                  MULTILINGUAL_E5_BASE
                  USING 'a team of heroes working together to protect others' AS data
                ),
                COSINE
              )
-    FETCH FIRST 5 ROWS ONLY
+    FETCH APPROX FIRST 5 ROWS ONLY
     WITH TARGET ACCURACY 90;
     </copy>
     ```
 
-    The E5-base vector search ranks the matches by meaning. The `WHERE` clause applies structured filters from the movie document.
+2. Compare the titles with the E5-small results from Lab 2.
 
-## Task 6: Combine text and vector results with INTERSECT
+    Different models can rank the same movies differently. Compare relevance using your application's questions and languages. You can also bring a compatible ONNX model and use a separate, model-specific embedding field and index.
 
-1. Return movies that appear in both the title search for `avengers` and the 20 nearest semantic matches.
+## Task 5: Combine semantic search with filters
 
-    `JSON_TEXTCONTAINS` uses the `TITLE_IDX` JSON search index on `MOVIES.DATA`. The vector branch searches the relational `EMBEDDING_E5_BASE` column using the matching embedding model.
+1. Limit the semantic search to Action movies released in 2000 or later.
 
     ```sql
     <copy>
-    -- Text results INTERSECT vector results
-    WITH text_results AS (
-      SELECT JSON_VALUE(data, '$.title' RETURNING VARCHAR2(200)) AS title,
-             JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year,
-             JSON_QUERY(data, '$.genre' RETURNING VARCHAR2(1000)) AS genre
-      FROM movies
-      WHERE JSON_TEXTCONTAINS(data, '$.title', 'avengers', 1)
-    ),
-    vector_results AS (
-      SELECT JSON_VALUE(m.data, '$.title' RETURNING VARCHAR2(200)) AS title,
-             JSON_VALUE(m.data, '$.year' RETURNING NUMBER) AS year,
-             JSON_QUERY(m.data, '$.genre' RETURNING VARCHAR2(1000)) AS genre
-      FROM movies m
-      ORDER BY VECTOR_DISTANCE(
-                 m.embedding_e5_base,
-                 VECTOR_EMBEDDING(
-                   MULTILINGUAL_E5_BASE
-                   USING 'a team of heroes working together to protect others' AS data
-                 ),
-                 COSINE
-               )
-      FETCH FIRST 20 ROWS ONLY
-      WITH TARGET ACCURACY 90
-    )
-    SELECT title, year, genre
-    FROM text_results
-    INTERSECT
-    SELECT title, year, genre
-    FROM vector_results
-    ORDER BY year, title
-    FETCH FIRST 3 ROWS ONLY;
+    SELECT m.title,
+           m.year,
+           JSON_QUERY(m.data, '$.genre' RETURNING CLOB) AS genre
+    FROM movies m
+    WHERE m.year >= 2000
+      AND JSON_EXISTS(m.data, '$.genre[*]?(@ == "Action")')
+    ORDER BY VECTOR_DISTANCE(
+               JSON_VALUE(m.data, '$.embedding_e5_base' RETURNING VECTOR),
+               VECTOR_EMBEDDING(
+                 MULTILINGUAL_E5_BASE
+                 USING 'a team of heroes working together to protect others' AS data
+               ),
+               COSINE
+             )
+    FETCH APPROX FIRST 5 ROWS ONLY
+    WITH TARGET ACCURACY 90;
     </copy>
     ```
 
-    `INTERSECT` returns distinct title, year, and genre combinations found by both searches. The vector branch uses `VECTOR_DISTANCE` to rank its 20 nearest candidates. The output contains only movie fields. The final query sorts the shared results by year and title and returns at most three rows.
+    `YEAR` is a relational column, while `genre` and the E5-base vector reside in JSON. The query combines all three storage choices without returning a distance column.
+
+## Learn More
+
+- [Function-based HNSW indexes](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/hierarchical-navigable-small-world-index-syntax-and-parameters.html)
+- [JSON compatibility with the VECTOR data type](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/json-compatibility-vector-data-type.html)
 
 ## Acknowledgements
 
 * **Author** - Gael Palomino
-* **Last Updated By/Date** - Gael Palomino, November 2026
+* **Last Updated By/Date** - Gael Palomino, December 2026

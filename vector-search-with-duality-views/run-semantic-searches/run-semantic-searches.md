@@ -12,7 +12,7 @@ Estimated Time: 20 minutes
 - Generate embeddings for movie summaries and query text.
 - Create an HNSW vector index over the populated embeddings.
 - Run a nearest-neighbor search with SQL.
-- Combine semantic search with metadata filters and keyword search.
+- Combine semantic search with relational and JSON filters.
 
 ## Task 1: Load the ONNX model
 
@@ -66,7 +66,7 @@ Estimated Time: 20 minutes
     </copy>
     ```
 
-    This update leaves the original JSON in `DATA` unchanged. It stores the embedding outside the document in the relational `EMBEDDING_E5_SMALL` `VECTOR` column, so search metadata can evolve independently. In Lab 3, you will add `EMBEDDING_E5_BASE` to the same movie rows. This second relational vector column has its own dimensions and index, without duplicating or re-ingesting the documents.
+    This update leaves the movie attributes in `DATA` unchanged. It stores the embedding separately in the relational `EMBEDDING_E5_SMALL` column. In Lab 3, you will add an E5-base vector to `DATA` as `embedding_e5_base` and index its JSON extraction expression. Both models use the same summaries and keep their own indexes.
 
 2. Verify that the number of generated vectors matches the number of document rows.
 
@@ -103,7 +103,7 @@ Estimated Time: 20 minutes
     </copy>
     ```
 
-    This index uses the embeddings you generated and committed. It indexes the relational `EMBEDDING_E5_SMALL` column and leaves the original JSON documents in `DATA` unchanged. Task 3 uses the same `COSINE` distance metric to search these vectors.
+    This index uses the embeddings you generated and committed. It indexes the relational `EMBEDDING_E5_SMALL` column and leaves the JSON attributes in `DATA` unchanged. Task 3 uses the same `COSINE` distance metric to search these vectors.
 
 ## Task 3: Run a nearest-neighbor search
 
@@ -111,12 +111,9 @@ Estimated Time: 20 minutes
 
     ```sql
     <copy>
-    SELECT JSON_VALUE(m.data, '$.title'
-                      RETURNING VARCHAR2(200)) AS title,
-           JSON_VALUE(m.data, '$.year'
-                      RETURNING NUMBER) AS year,
-           JSON_QUERY(m.data, '$.genre'
-                      RETURNING VARCHAR2(1000)) AS genre,
+    SELECT m.title,
+           m.year,
+           JSON_QUERY(m.data, '$.genre' RETURNING CLOB) AS genre,
            JSON_VALUE(m.data, '$.main_subject'
                       RETURNING VARCHAR2(200) NULL ON ERROR) AS main_subject
     FROM movies m
@@ -128,12 +125,12 @@ Estimated Time: 20 minutes
                ),
                COSINE
              )
-    FETCH FIRST 5 ROWS ONLY
+    FETCH APPROX FIRST 5 ROWS ONLY
     WITH TARGET ACCURACY 90;
     </copy>
     ```
 
-    This query returns the title, year, genre, and main subject for the five closest movies. Compare the results with the keyword search from Lab 1.
+    This query returns the title, year, genre, and main subject for the five closest movies. The summary embeddings determine the ranking; the query returns movie facts without a distance column.
 
 ## Task 4: Combine semantic search with filters
 
@@ -141,14 +138,11 @@ Estimated Time: 20 minutes
 
     ```sql
     <copy>
-    SELECT JSON_VALUE(m.data, '$.title'
-                      RETURNING VARCHAR2(200)) AS title,
-           JSON_VALUE(m.data, '$.year'
-                      RETURNING NUMBER) AS year,
-           JSON_QUERY(m.data, '$.genre'
-                      RETURNING VARCHAR2(1000)) AS genre
+    SELECT m.title,
+           m.year,
+           JSON_QUERY(m.data, '$.genre' RETURNING CLOB) AS genre
     FROM movies m
-    WHERE JSON_VALUE(m.data, '$.year' RETURNING NUMBER) >= 2000
+    WHERE m.year >= 2000
       AND JSON_EXISTS(m.data, '$.genre[*]?(@ == "Action")')
     ORDER BY VECTOR_DISTANCE(
                m.embedding_e5_small,
@@ -158,58 +152,14 @@ Estimated Time: 20 minutes
                ),
                COSINE
              )
-    FETCH FIRST 5 ROWS ONLY
+    FETCH APPROX FIRST 5 ROWS ONLY
     WITH TARGET ACCURACY 90;
     </copy>
     ```
 
-    Vector search ranks the matches by meaning. The `WHERE` clause applies structured filters from the movie document.
-
-## Task 5: Combine text and vector results with INTERSECT
-
-1. Return movies that appear in both the title search for `avengers` and the 20 nearest semantic matches.
-
-    `JSON_TEXTCONTAINS` uses the `TITLE_IDX` JSON search index on `MOVIES.DATA`. The vector branch searches the relational `EMBEDDING_E5_SMALL` column using the matching embedding model.
-
-    ```sql
-    <copy>
-    -- Text results INTERSECT vector results
-    WITH text_results AS (
-      SELECT JSON_VALUE(data, '$.title' RETURNING VARCHAR2(200)) AS title,
-             JSON_VALUE(data, '$.year' RETURNING NUMBER) AS year,
-             JSON_QUERY(data, '$.genre' RETURNING VARCHAR2(1000)) AS genre
-      FROM movies
-      WHERE JSON_TEXTCONTAINS(data, '$.title', 'avengers', 1)
-    ),
-    vector_results AS (
-      SELECT JSON_VALUE(m.data, '$.title' RETURNING VARCHAR2(200)) AS title,
-             JSON_VALUE(m.data, '$.year' RETURNING NUMBER) AS year,
-             JSON_QUERY(m.data, '$.genre' RETURNING VARCHAR2(1000)) AS genre
-      FROM movies m
-      ORDER BY VECTOR_DISTANCE(
-                 m.embedding_e5_small,
-                 VECTOR_EMBEDDING(
-                   MULTILINGUAL_E5_SMALL
-                   USING 'a team of heroes working together to protect others' AS data
-                 ),
-                 COSINE
-               )
-      FETCH FIRST 20 ROWS ONLY
-      WITH TARGET ACCURACY 90
-    )
-    SELECT title, year, genre
-    FROM text_results
-    INTERSECT
-    SELECT title, year, genre
-    FROM vector_results
-    ORDER BY year, title
-    FETCH FIRST 3 ROWS ONLY;
-    </copy>
-    ```
-
-    `INTERSECT` returns distinct title, year, and genre combinations found by both searches. The vector branch uses `VECTOR_DISTANCE` to rank its 20 nearest candidates. The output contains only movie fields. The final query sorts the shared results by year and title and returns at most three rows.
+    Vector search ranks the matches by meaning. The `WHERE` clause combines the relational `YEAR` filter with the JSON genre filter.
 
 ## Acknowledgements
 
 * **Author** - Gael Palomino
-* **Last Updated By/Date** - Gael Palomino, November 2026
+* **Last Updated By/Date** - Gael Palomino, December 2026
